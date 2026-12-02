@@ -2411,7 +2411,7 @@ function renderScx(host){
         <div><span class="k" data-r="al">Actual</span><b data-r="a" style="color:var(--ahead)">—</b></div>
         <div><span class="k">Variance</span><b data-r="v">—</b></div>
         <div><span class="k">SPI @ date</span><b data-r="s">—</b></div></div></div>
-    <div style="position:relative;height:440px"><canvas class="scx-cv"></canvas></div>`,true);
+    <div style="position:relative;height:440px"><canvas class="scx-cv"></canvas><canvas class="scx-ov" style="position:absolute;left:0;top:0;pointer-events:none"></canvas></div>`,true);
   const right=pnl.querySelector('.right');
   right.appendChild(U.btn('Export PNG',()=>{ const c=pnl.querySelector('canvas.scx-cv'); if(c) pngDownload(c,'s-curve-'+wkey+'-'+EXT.period+'.png'); }));
   right.appendChild(U.btn('Export CSV',()=>U.csv('s-curve-'+wkey+'-'+EXT.period+'.csv',[['Period end','Planned %','Actual %','Forecast %','Early %','Late %','Planned period %','Actual period %']].concat(
@@ -2429,14 +2429,8 @@ function renderScx(host){
   const pxAt=(ch,t)=>{ const sx=ch.scales.x; if(t<=B[0]) return sx.getPixelForValue(0); if(t>=B[n-1]) return sx.getPixelForValue(n-1);
     const i=lb(B,t); if(B[i]===t) return sx.getPixelForValue(i); const f=(t-B[i-1])/(B[i]-B[i-1]); const a=sx.getPixelForValue(i-1),b=sx.getPixelForValue(i); return a+(b-a)*f; };
   const linesPlugin={ id:'scxLines', beforeDraw(ch){ const g=ch.ctx; g.save(); g.fillStyle='#fff'; g.fillRect(0,0,ch.width,ch.height); g.restore(); },
-    afterDatasetsDraw(ch){ const g=ch.ctx, {top,bottom,left,right}=ch.chartArea;
-      if(P.dd!=null){ const x=pxAt(ch,P.dd); if(x>=left&&x<=right){ g.save(); g.strokeStyle='#c0392b'; g.lineWidth=1.6; g.setLineDash([6,4]); g.beginPath(); g.moveTo(x,top); g.lineTo(x,bottom); g.stroke();
-        g.setLineDash([]); g.fillStyle='#c0392b'; g.font='bold 10px Segoe UI, Arial'; g.fillText('Data date',x+4,top+11); g.restore(); } }
-      const x=pxAt(ch,TL.t); if(x>=left&&x<=right){ g.save(); g.strokeStyle='#b8862b'; g.lineWidth=2; g.beginPath(); g.moveTo(x,top); g.lineTo(x,bottom); g.stroke();
-        const yS=ch.scales.y, pv=interp(B,cv.planned,TL.t), av=(P.dd==null||TL.t<=P.dd)?interp(B,cv.actual,TL.t):interp(B,cv.forecast,TL.t);
-        [[pv,'#5b6b7f'],[av,(P.dd==null||TL.t<=P.dd)?'#1e8e5a':'#c77700']].forEach(([v,c])=>{ if(v==null) return; g.fillStyle=c; g.beginPath(); g.arc(x,yS.getPixelForValue(v),5,0,Math.PI*2); g.fill(); g.strokeStyle='#fff'; g.lineWidth=2; g.stroke(); });
-        g.restore(); } } };
-  const mask=a=>a.map((v,i)=>B[i]<=TL.t?v:null);
+    afterDatasetsDraw(){} };
+  const mask=a=>a;                                             // curves are drawn once; the overlay hides what is still in the future
   const ds=[
     {label:'Planned',data:mask(cv.planned),borderColor:'#5b6b7f',borderWidth:2.4,pointRadius:0,tension:.2,order:1,yAxisID:'y'},
     {label:'Actual',data:mask(cv.actual),borderColor:'#1e8e5a',borderWidth:3,pointRadius:0,tension:.2,order:0,yAxisID:'y',
@@ -2448,7 +2442,7 @@ function renderScx(host){
     {type:'bar',label:'Actual per period',data:mask(cv.aInc),backgroundColor:'rgba(30,142,90,.45)',order:11,hidden:!EXT.dual,yAxisID:'y2',barPercentage:.9,categoryPercentage:.8}];
   const zoomOpt=HAS_ZOOM()?{zoom:{pan:{enabled:true,mode:'x'},zoom:{wheel:{enabled:true,modifierKey:'ctrl'},pinch:{enabled:true},mode:'x'}}}:{};
   const chart=new window.Chart(canvas,{type:'line',data:{labels,datasets:ds},plugins:[linesPlugin],
-    options:{maintainAspectRatio:false,animation:false,interaction:{mode:'index',intersect:false},spanGaps:false,
+    options:{maintainAspectRatio:false,animation:false,onResize:()=>requestAnimationFrame(()=>{ if(typeof drawOv==='function') drawOv(); }),interaction:{mode:'index',intersect:false},spanGaps:false,
       plugins:Object.assign({legend:{position:'bottom',labels:{boxWidth:14,filter:it=>!ds[it.datasetIndex].hidden}},
         tooltip:{filter:it=>it.raw!=null,callbacks:{label:c=>`${c.dataset.label}: ${(+c.raw).toFixed(1)}%`,
           footer:items=>{ const i=items.length?items[0].dataIndex:null; if(i==null) return ''; const p=cv.planned[i], a=cv.actual[i]!=null?cv.actual[i]:cv.forecast[i];
@@ -2466,20 +2460,27 @@ function renderScx(host){
   canvas.addEventListener('pointermove',e=>{ if(scrub) tlSet(tAtX(e.offsetX)); });
   canvas.addEventListener('pointerup',()=>{ scrub=false; });
   const rd={}; pnl.querySelectorAll('[data-r]').forEach(b=>rd[b.dataset.r]=b);
-  let lastIdx=-1, lastT=0;
   function readout(){ const T=TL.t, p=interp(B,cv.planned,T), pre=(P.dd==null||T<=P.dd), a=pre?interp(B,cv.actual,T):interp(B,cv.forecast,T);
     rd.p.textContent=p==null?'—':p.toFixed(1)+'%'; rd.al.textContent=pre?'Actual':'Forecast'; rd.a.textContent=a==null?'—':a.toFixed(1)+'%';
     rd.a.style.color=pre?'var(--ahead)':'#c77700';
     if(p!=null&&a!=null){ const v=a-p; rd.v.textContent=(v>=0?'+':'')+v.toFixed(1)+' pp'; rd.v.style.color=v<-0.05?'var(--crit)':v>0.05?'var(--ahead)':'var(--ink)';
       rd.s.textContent=p>0?(a/p).toFixed(2):'—'; rd.s.style.color=p>0?(a/p>=0.95?'var(--ahead)':a/p>=0.9?'var(--warn)':'var(--crit)'):'var(--ink)'; } else { rd.v.textContent='—'; rd.s.textContent='—'; } }
-  function frame(force){ const idx=ub(B,TL.t);
-    if(force||idx!==lastIdx){ lastIdx=idx; chart.data.datasets[0].data=mask(cv.planned); chart.data.datasets[1].data=mask(cv.actual); chart.data.datasets[2].data=mask(cv.forecast);
-      chart.data.datasets[3].data=mask(cv.early); chart.data.datasets[4].data=mask(cv.late); chart.data.datasets[5].data=mask(cv.pInc); chart.data.datasets[6].data=mask(cv.aInc); chart.update('none'); }
-    else chart.draw();
-    readout(); }
+  // ---- lightweight overlay: the chart itself is never redrawn while playing
+  const ov=pnl.querySelector('canvas.scx-ov'), og=ov.getContext('2d');
+  function drawOv(){ if(!ov.isConnected||!chart.chartArea) return; const dpr=window.devicePixelRatio||1, W=canvas.clientWidth, H=canvas.clientHeight;
+    if(ov.width!==Math.round(W*dpr)||ov.height!==Math.round(H*dpr)){ ov.width=Math.round(W*dpr); ov.height=Math.round(H*dpr); ov.style.width=W+'px'; ov.style.height=H+'px'; }
+    og.setTransform(dpr,0,0,dpr,0,0); og.clearRect(0,0,W,H);
+    const {top,bottom,left,right}=chart.chartArea, x=Math.max(left,Math.min(right,pxAt(chart,TL.t)));
+    if(x<right){ og.fillStyle='rgba(255,255,255,0.86)'; og.fillRect(x,top-1,right-x+1,bottom-top+2); }           // future still hidden
+    if(P.dd!=null){ const xd=pxAt(chart,P.dd); if(xd>=left&&xd<=right){ og.save(); og.strokeStyle='#c0392b'; og.lineWidth=1.6; og.setLineDash([6,4]); og.beginPath(); og.moveTo(xd,top); og.lineTo(xd,bottom); og.stroke();
+      og.setLineDash([]); og.fillStyle='#c0392b'; og.font='bold 10px Segoe UI, Arial'; og.fillText('Data date',xd+4,top+11); og.restore(); } }
+    if(TL.t>B[0]&&TL.t<=B[n-1]){ og.strokeStyle='#b8862b'; og.lineWidth=2; og.beginPath(); og.moveTo(x,top); og.lineTo(x,bottom); og.stroke();
+      const yS=chart.scales.y, pre=(P.dd==null||TL.t<=P.dd), pv=interp(B,cv.planned,TL.t), av=pre?interp(B,cv.actual,TL.t):interp(B,cv.forecast,TL.t);
+      [[pv,'#5b6b7f'],[av,pre?'#1e8e5a':'#c77700']].forEach(([v,c])=>{ if(v==null) return; og.fillStyle=c; og.beginPath(); og.arc(x,yS.getPixelForValue(v),5,0,Math.PI*2); og.fill(); og.strokeStyle='#fff'; og.lineWidth=2; og.stroke(); }); } }
+  let lastR=0;
   TL.subs.set('scx',()=>{ if(!canvas.isConnected){ TL.subs.delete('scx'); return; } if(canvas.offsetParent===null) return;
-    const now=performance.now(); if(TL.playing&&now-lastT<30) return; lastT=now; frame(false); });
-  frame(true);
+    drawOv(); const now=performance.now(); if(!TL.playing||now-lastR>100){ lastR=now; readout(); } });
+  drawOv(); readout(); requestAnimationFrame(drawOv);
 }
 const r2=v=>v==null?'':(+v).toFixed(2);
 
@@ -2712,7 +2713,7 @@ function compileRules(rules){
 function matchTrade(text,CR){ const n=norm(text); for(const r of CR) if(r.re.test(n)) return r.trade; return null; }
 
 /* ---------- WBS role detection ---------- */
-const RX_BLD=/(?:^|[^a-z])(building|bldg|block|blk|tower|villa|zone|cluster|plot|plateau|pavilion|hangar|terminal|warehouse|structure no)(?:[^a-z]|$)|مبني|عماره|برج|بلوك|فيلا|منطقه|قطعه|مبنى|هضبه|هنجر|مخزن/;
+const RX_BLD=/(?:^|[^a-z])(buildings?|bldgs?|blocks?|blks?|towers?|villas?|zones?|clusters?|plots?|plateaus?|pavilions?|hangars?|terminals?|warehouses?|units?|houses?|townhouses?|twin ?houses?|structure no)(?:[^a-z]|$)|مبني|عماره|برج|بلوك|فيلا|منطقه|قطعه|مبنى|هضبه|هنجر|مخزن/;
 const RX_NONPHYS=/(?:^|[^a-z])(design|engineering|procure|procurement|purchas\w*|submittals?|shop drawings?|approvals?|permits?|tender\w*|mobili[sz]ation|demobili[sz]ation|preliminar\w*|general requirements?|management|handover|commissioning|testing|snagging|surveys?|documentation|close ?out|milestones?)(?:[^a-z]|$)|تصميم|توريد|اعتماد|تراخيص|تسليم|ادارة|اداره|مستخلص/;
 const ORD_EN={first:1,second:2,third:3,fourth:4,fifth:5,sixth:6,seventh:7,eighth:8,ninth:9,tenth:10,eleventh:11,twelfth:12};
 const ORD_AR={'الاول':1,'الثاني':2,'الثالث':3,'الرابع':4,'الخامس':5,'السادس':6,'السابع':7,'الثامن':8,'التاسع':9,'العاشر':10};
@@ -2736,6 +2737,7 @@ function autoRole(name){ const n=norm(name);
   if(RX_NONPHYS.test(n)) return 'nonphys';
   if(parseLevel(name)!=null) return 'floor';
   if(RX_BLD.test(n)) return 'building';
+  if(/\(\s*\d{1,5}\s*(?:[&,\/+\-–]|and|و)\s*\d{1,5}[^)]*\)/.test(n)||/\(\s*\d{1,5}\s*\)/.test(n)) return 'building';   // "S1A (293 & 294)" → numbered plot(s)
   return ''; }
 function levelLabel(l){ if(l==null) return '—'; if(l===ROOF_LVL) return 'Roof'; if(l<0) return 'B'+(-l); if(l===0) return 'GF'; if(l===0.5) return 'Mezz'; return 'L'+l; }
 
@@ -3634,9 +3636,26 @@ function idOf(s){ const t=nameKey(s).split(' ').filter(Boolean);
     const m=t[i].match(KW_RX); if(m) return {g:kwGroup(m[1]),id:normId(m[2])}; }
   return null; }
 function tokSet(s){ return new Set(nameKey(s).split(' ').filter(w=>w.length>=3&&!STOPW.has(w))); }
-function mkLabel(text,x,y,h,bw,rot){ text=String(text).replace(/\s+/g,' ').trim(); return {text,k:nameKey(text),id:idOf(text),x,y,h:Math.max(0.5,h||1),bw:Math.max(h||1,bw||0.6*(h||1)*text.length),rot:rot||0}; }
+// plot / villa numbers: "Villa S1A (265 & 266)" → [265,266]; a plan label made only of numbers ("265", "265 266", "265/266") → its numbers
+function numsOfName(name){ const n=norm(name), par=[...n.matchAll(/\(([^)]*)\)/g)].map(m=>m[1]).filter(x=>/\d/.test(x)), out=new Set();
+  if(!par.length&&!/(?:^|[^a-z])(villas?|plots?|units?|houses?|townhouses?)(?:[^a-z]|$)|فيلا|قطعه|وحده/.test(n)) return [];   // "Phase 1 Villas" / "Building 3" are not plot numbers
+  const after=n.replace(/^.*?(?:villas?|plots?|units?|houses?|townhouses?|فيلا|قطعه|وحده)/,'');            // only numbers written after the keyword
+  const src=par.length?par.join(' '):after.replace(/(?:^|[^a-z0-9])[a-z]+\d+[a-z]*(?=[^a-z0-9]|$)/g,' ');
+  const rest=src.replace(/(\d{1,5})\s*[-–~]\s*(\d{1,5})/g,(m,a,b)=>{ a=+a; b=+b; if(b>a&&b-a<=8){ for(let k=a;k<=b;k++) out.add(k); } else { out.add(a); out.add(b); } return ' '; });
+  (rest.match(/(?:^|[^a-z0-9\u0621-\u064a])(\d{1,5})(?=$|[^a-z0-9\u0621-\u064a])/g)||[]).forEach(t=>out.add(+t.replace(/\D/g,'')));
+  return [...out].sort((a,b)=>a-b); }
+function numsOfLabel(text){ const t=norm(text).trim(); if(!t||!/^[\d\s&,\/+\-–.|و]+$/.test(t.replace(/\band\b/g,' '))) return null;
+  const ns=(t.match(/\d{1,5}/g)||[]).map(Number); return ns.length&&ns.length<=4?[...new Set(ns)].sort((a,b)=>a-b):null; }
+// keep a WBS name's own id ("Building 3") unless it is a sub-phase code like "S1A" in front of the plot numbers
+function keyId(name,nums){ const i=idOf(name); return (i&&nums.length&&!nums.includes(+i.id))?null:i; }
+function mkLabel(text,x,y,h,bw,rot){ text=String(text).replace(/\s+/g,' ').trim(); return {text,k:nameKey(text),id:idOf(text),nums:numsOfLabel(text),x,y,h:Math.max(0.5,h||1),bw:Math.max(h||1,bw||0.6*(h||1)*text.length),rot:rot||0}; }
 // how well a plan label names a WBS building: 100 exact … 0 none
 function scoreLabel(B,l){ if(!l.k) return 0;
+  if(B.nums&&B.nums.length&&l.nums){ const L=l.nums, Bs=B.nums;                       // numbered plots / villas
+    if(L.length===Bs.length&&L.every((v,i)=>v===Bs[i])) return Bs.length>1?100:82;
+    if(L.every(v=>Bs.includes(v))) return L.length>1?80:66;                            // part of the pair (e.g. only "265" readable)
+    return 0; }
+  if(l.nums&&B.nums&&B.nums.length) return 0;
   if(l.k===B.n) return 100;
   if(B.n.length>=5&&(' '+l.k+' ').includes(' '+B.n+' ')) return 90;
   if(B.i&&l.id&&l.id.id===B.i.id) return l.id.g===B.i.g?92:70;
@@ -3742,7 +3761,7 @@ function mergeRuns(raw){
   for(const r of it){ const L=linesA[linesA.length-1]; if(L&&Math.abs(L.ang-r.ang)<=2&&Math.abs(r.perp-L.perp)<0.4*Math.max(r.h,L.h)) L.items.push(r); else linesA.push({ang:r.ang,perp:r.perp,items:[r]}); }
   const out=[];
   for(const Ln of linesA){ Ln.items.sort((a,b)=>a.along-b.along); let cur=null;
-    for(const r of Ln.items){ if(cur&&r.along-(cur.along+cur.w)<1.1*Math.max(r.h,cur.h)){ const gap=r.along-(cur.along+cur.w); cur.text+=(gap>0.12*cur.h&&!/\s$/.test(cur.text)?' ':'')+r.text; cur.w=Math.max(cur.w,r.along+r.w-cur.along); cur.h=Math.max(cur.h,r.h); }
+    for(const r of Ln.items){ if(cur&&r.along-(cur.along+cur.w)<1.1*Math.max(r.h,cur.h)&&!(/^\s*\d{1,5}\s*$/.test(cur.text)&&/^\s*\d{1,5}\s*$/.test(r.text)&&r.along-(cur.along+cur.w)>0.15*cur.h)){ const gap=r.along-(cur.along+cur.w); cur.text+=(gap>0.12*cur.h&&!/\s$/.test(cur.text)?' ':'')+r.text; cur.w=Math.max(cur.w,r.along+r.w-cur.along); cur.h=Math.max(cur.h,r.h); }
       else { if(cur) out.push(cur); cur=Object.assign({},r); } }
     if(cur) out.push(cur); }
   return out.map(r=>mkLabel(r.text,r.x0+r.dir[0]*r.w/2+r.up[0]*r.h*0.35,r.y0+r.dir[1]*r.w/2+r.up[1]*r.h*0.35,r.h,r.w,r.ang)); }
@@ -3804,7 +3823,7 @@ async function ocrCanvas(cv,msg){
   if(!lines.length&&data.lines) data.lines.forEach(l=>lines.push(l)); if(!words.length&&data.words) data.words.forEach(w=>words.push(w));
   const out=[], add=(o,minC)=>{ if(!o||!o.text||!o.bbox||(o.confidence!=null&&o.confidence<minC)) return; const t=o.text.trim(); if(!t) return; const b=o.bbox;
     out.push(mkLabel(t,(b.x0+b.x1)/2/k,(b.y0+b.y1)/2/k,(b.y1-b.y0)/k,(b.x1-b.x0)/k,0)); };
-  lines.forEach(l=>add(l,40)); words.forEach(w=>add(w,60)); return addCombos(out); }
+  lines.forEach(l=>add(l,40)); words.forEach(w=>add(w,/^\d{1,5}$/.test((w.text||'').trim())?35:60)); return addCombos(out); }
 function loadImgURL(url){ return new Promise((res,rej)=>{ const i=new Image(); i.onload=()=>res(i); i.onerror=()=>rej(new Error('This file is not a readable image.')); i.src=url; }); }
 async function imageToPlan(file,msg){
   const url=URL.createObjectURL(file), im=await loadImgURL(url), k=Math.min(1,4096/Math.max(im.naturalWidth,im.naturalHeight));
@@ -3818,9 +3837,9 @@ async function importPlan(file,msg){ const n=file.name.toLowerCase();
   if(/\.pdf$/.test(n)||file.type==='application/pdf') return pdfToPlan(file,msg);
   return imageToPlan(file,msg); }
 /* ---------- raster outline tracing around a label (images / scans) ---------- */
-function pixelsOf(im,W,H){ const f=Math.min(1,1600/Math.max(W,H)), w=Math.max(1,Math.round(W*f)), h=Math.max(1,Math.round(H*f));
+function pixelsOf(im,W,H){ const f=Math.min(1,3200/Math.max(W,H)), w=Math.max(1,Math.round(W*f)), h=Math.max(1,Math.round(H*f));
   const c=document.createElement('canvas'); c.width=w; c.height=h; const g=c.getContext('2d'); g.drawImage(im,0,0,w,h); return {d:g.getImageData(0,0,w,h).data,W:w,H:h,f}; }
-function regionFoot(pix,l){ const {d,W,H,f}=pix, t=l.rot*Math.PI/180, c=Math.cos(t), s=Math.sin(t), hw=l.bw/2, hh=l.h/2;
+function regionFoot(pix,l,minF){ minF=minF||6; const {d,W,H,f}=pix, t=l.rot*Math.PI/180, c=Math.cos(t), s=Math.sin(t), hw=l.bw/2, hh=l.h/2;
   let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
   [[-hw,-hh],[hw,-hh],[hw,hh],[-hw,hh]].forEach(([a,b])=>{ const x=(l.x+a*c-b*s)*f, y=(l.y+a*s+b*c)*f; x0=Math.min(x0,x); y0=Math.min(y0,y); x1=Math.max(x1,x); y1=Math.max(y1,y); });
   x0=Math.max(1,Math.floor(x0)-1); y0=Math.max(1,Math.floor(y0)-1); x1=Math.min(W-2,Math.ceil(x1)+1); y1=Math.min(H-2,Math.ceil(y1)+1); if(x1<=x0||y1<=y0) return null;
@@ -3828,12 +3847,197 @@ function regionFoot(pix,l){ const {d,W,H,f}=pix, t=l.rot*Math.PI/180, c=Math.cos
   for(let y=y0-6;y<=y1+6;y++) for(let x=x0-6;x<=x1+6;x++){ if(x<0||y<0||x>=W||y>=H) continue; if(x>=x0-2&&x<=x1+2&&y>=y0-2&&y<=y1+2) continue; const o=(y*W+x)*4; R.push(d[o]); G.push(d[o+1]); B.push(d[o+2]); }
   if(R.length<8) return null; const med=a=>{ a.sort((p,q)=>p-q); return a[a.length>>1]; }, sr=med(R), sg=med(G), sb=med(B); if(sr+sg+sb<150) return null;
   const N=W*H, cap=Math.floor(N*0.12), vis=new Uint8Array(N), q=new Int32Array(N); let qh=0,qt=0;
-  const ok=i=>{ const o=i*4, a=d[o]-sr, b=d[o+1]-sg, e=d[o+2]-sb; return a*a+b*b+e*e<=2304; };
-  for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++){ const i=y*W+x; vis[i]=1; q[qt++]=i; }
+  const ok=i=>{ const o=i*4, a=d[o]-sr, b=d[o+1]-sg, e=d[o+2]-sb; return a*a+b*b+e*e<=1200; };                    // tight: thin / anti-aliased plot lines must still stop the fill
+  // seed from background pixels close to the label centre only — the full text box can cross the outline of a small, rotated plot
+  const cx=l.x*f, cy=l.y*f; let rad=Math.max(1.5,0.35*Math.min(l.h,l.bw)*f);
+  for(let tries=0;tries<3&&!qt;tries++,rad*=1.8) for(let y=Math.floor(cy-rad);y<=Math.ceil(cy+rad);y++) for(let x=Math.floor(cx-rad);x<=Math.ceil(cx+rad);x++){
+    if(x<1||y<1||x>=W-1||y>=H-1||Math.hypot(x-cx,y-cy)>rad) continue; const i=y*W+x; if(!vis[i]&&ok(i)){ vis[i]=1; q[qt++]=i; } }
+  if(!qt) return null;
   while(qh<qt){ const i=q[qh++]; if(qt>cap) return null; const x=i%W, y=(i-x)/W; if(x<=0||y<=0||x>=W-1||y>=H-1) return null;
     const nb=[i-1,i+1,i-W,i+W]; for(const j of nb){ if(!vis[j]&&ok(j)){ vis[j]=1; q[qt++]=j; } } }
   const pts=[]; for(let k=0;k<qt;k++){ const i=q[k]; if(!vis[i-1]||!vis[i+1]||!vis[i-W]||!vis[i+W]){ const x=i%W; pts.push([(x+0.5)/f,((i-x)/W+0.5)/f]); } }
-  if(pts.length<8) return null; const r=minRect(pts); if(r.area<6*l.bw*l.h) return null; r.w+=1.2/f; r.h+=1.2/f; return r; }
+  if(pts.length<8) return null; const r=minRect(pts); if(r.area<minF*l.bw*l.h) return null; r.w+=1.2/f; r.h+=1.2/f; return r; }
+/* ========================================================================
+   NUMBERED-PLOT ENGINE (scanned / image masterplans)
+   1. segmentPlan  — finds every closed plot CELL on the drawing (white areas
+      bounded by the plot lines), the exact cell outline, and the digit groups
+      printed inside it (one group per number). Shape first, text second.
+   2. ocrCellWords — reads only those digit groups (cell lines removed, digits
+      only, known digit count) — far more reliable than OCR on the whole sheet.
+   3. assignCells  — matches the WBS villas ("Villa S2A (369 & 370)") to the
+      cells with a scan-aware fuzzy comparison (3↔8, 5↔6, 1↔7 …) and a global
+      one-villa-per-cell assignment, then completes leftovers from neighbours.
+   ======================================================================== */
+function segmentPlan(D,W,H){
+  const N=W*H, g=new Uint8Array(N), hist=new Uint32Array(256);
+  for(let i=0,j=0;i<N;i++,j+=4){ const v=(D[j]*77+D[j+1]*150+D[j+2]*29)>>8; g[i]=v; hist[v]++; }
+  let sum=0; for(let t=0;t<256;t++) sum+=t*hist[t]; let sB=0,wB=0,best=0,th=128;
+  for(let t=0;t<256;t++){ wB+=hist[t]; if(!wB) continue; const wF=N-wB; if(!wF) break; sB+=t*hist[t]; const mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*(mB-mF)*(mB-mF); if(v>best){ best=v; th=t; } }
+  th=Math.max(60,Math.min(th,200));
+  const ink=new Uint8Array(N); for(let i=0;i<N;i++) ink[i]=g[i]<th?1:0;
+  // ink components (8-connected)
+  const il=new Int32Array(N), st=new Int32Array(N), comps=[null];
+  for(let s=0;s<N;s++){ if(!ink[s]||il[s]) continue; const id=comps.length; let sp=0; st[sp++]=s; il[s]=id; let x0=W,y0=H,x1=-1,y1=-1,a=0; const px=[];
+    while(sp){ const p=st[--sp]; a++; const x=p%W, y=(p-x)/W; if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; if(px.length<8000) px.push(p);
+      for(let dy=-1;dy<=1;dy++){ const yy=y+dy; if(yy<0||yy>=H) continue; for(let dx=-1;dx<=1;dx++){ const xx=x+dx; if(xx<0||xx>=W||(!dx&&!dy)) continue; const q=yy*W+xx; if(ink[q]&&!il[q]){ il[q]=id; st[sp++]=q; } } } }
+    comps.push({id,x0,y0,x1,y1,a,px:a<=8000?Int32Array.from(px):null}); }
+  // typical digit height
+  const hh=new Float64Array(400);
+  for(let i=1;i<comps.length;i++){ const c=comps[i], w=c.x1-c.x0+1, h=c.y1-c.y0+1; if(h<6||h>=400||h>H/15) continue; const ar=w/h, f=c.a/(w*h); if(ar<0.15||ar>1.2||f<0.12||f>0.9) continue; hh[h]+=1; }
+  let hd=0,hb=0; for(let h=6;h<398;h++){ const v=hh[h-2]+hh[h-1]+hh[h]+hh[h+1]+hh[h+2]; if(v>hb){ hb=v; hd=h; } }
+  if(hb<15) return {cells:[],empties:[],hd:0,reason:'no printed digits detected on the image'};
+  // close small gaps in the plot lines, then label the white areas (4-connected)
+  const r=Math.max(1,Math.round(hd/14)), tmp=new Uint8Array(N), bar=new Uint8Array(N);
+  for(let y=0;y<H;y++){ const o=y*W; let run=-1e9; for(let x=0;x<W;x++){ if(ink[o+x]) run=x; tmp[o+x]=(x-run<=r)?1:0; } run=1e9; for(let x=W-1;x>=0;x--){ if(ink[o+x]) run=x; if(run-x<=r) tmp[o+x]=1; } }
+  for(let x=0;x<W;x++){ let run=-1e9; for(let y=0;y<H;y++){ if(tmp[y*W+x]) run=y; bar[y*W+x]=(y-run<=r)?1:0; } run=1e9; for(let y=H-1;y>=0;y--){ if(tmp[y*W+x]) run=y; if(run-y<=r) bar[y*W+x]=1; } }
+  const wl=new Int32Array(N), wc=[null];
+  for(let s=0;s<N;s++){ if(bar[s]||wl[s]) continue; const id=wc.length; let sp=0; st[sp++]=s; wl[s]=id; let x0=W,y0=H,x1=-1,y1=-1,a=0,bd=false;
+    while(sp){ const p=st[--sp]; a++; const x=p%W, y=(p-x)/W; if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; if(!x||!y||x===W-1||y===H-1) bd=true;
+      if(x>0&&!bar[p-1]&&!wl[p-1]){ wl[p-1]=id; st[sp++]=p-1; } if(x<W-1&&!bar[p+1]&&!wl[p+1]){ wl[p+1]=id; st[sp++]=p+1; }
+      if(y>0&&!bar[p-W]&&!wl[p-W]){ wl[p-W]=id; st[sp++]=p-W; } if(y<H-1&&!bar[p+W]&&!wl[p+W]){ wl[p+W]=id; st[sp++]=p+W; } }
+    wc.push({id,x0,y0,x1,y1,a,bd,dig:[]}); }
+  // digits → the plot cell they are printed in
+  const holeMin=2*hd*hd, d=r+1;
+  for(let i=1;i<comps.length;i++){ const c=comps[i]; if(!c.px) continue; const w=c.x1-c.x0+1, h=c.y1-c.y0+1;
+    if(h<0.55*hd||h>1.6*hd||w>3.8*hd||w<0.1*hd) continue;
+    const own=new Set();
+    for(let k=0;k<c.px.length;k++){ const p=c.px[k], x=p%W, y=(p-x)/W;
+      for(const [qx,qy] of [[x-d,y],[x+d,y],[x,y-d],[x,y+d]]){ if(qx<0||qy<0||qx>=W||qy>=H) continue; const L=wl[qy*W+qx]; if(L&&wc[L].a>=holeMin) own.add(L); }
+      if(own.size>1) break; }
+    if(own.size!==1) continue; const L=[...own][0]; wc[L].dig.push({c,nd:Math.max(1,Math.round(w/(0.62*hd)))}); }
+  const cells=[], empties=[], areas=[];
+  const polyOf=C=>{ const pts=[]; for(let y=C.y0;y<=C.y1;y++){ let mn=-1,mx=-1; const o=y*W; for(let x=C.x0;x<=C.x1;x++) if(wl[o+x]===C.id){ if(mn<0) mn=x; mx=x; } if(mn>=0){ pts.push([mn,y],[mx+1,y],[mn,y+1],[mx+1,y+1]); } }
+    let P=hull(pts); const A=polyArea(P); let cx=0,cy=0; P.forEach(p=>{ cx+=p[0]; cy+=p[1]; }); cx/=P.length; cy/=P.length;
+    const e=r+1, k=1+e/Math.sqrt(A/Math.PI); P=P.map(p=>[Math.round((cx+(p[0]-cx)*k)*10)/10,Math.round((cy+(p[1]-cy)*k)*10)/10]);
+    if(P.length>24){ const step=P.length/24, Q=[]; for(let i=0;i<24;i++) Q.push(P[Math.floor(i*step)]); P=hull(Q.concat(P.filter((p,i)=>i%Math.ceil(step)===0))); }
+    return P; };
+  for(let i=1;i<wc.length;i++){ const C=wc[i]; if(C.bd||C.a<4*hd*hd||C.a>0.05*N) continue; const nd=C.dig.reduce((s,x)=>s+x.nd,0); if(nd<2) continue;
+    // digit groups: lines (by height), then words (by gap)
+    const ds=C.dig.slice().sort((a,b)=>(a.c.y0+a.c.y1)-(b.c.y0+b.c.y1)), lines=[];
+    ds.forEach(x=>{ const cy=(x.c.y0+x.c.y1)/2, L=lines.find(l=>Math.abs(l.cy-cy)<0.6*hd); if(L){ L.items.push(x); L.cy=(L.cy*(L.items.length-1)+cy)/L.items.length; } else lines.push({cy,items:[x]}); });
+    const words=[];
+    lines.forEach(L=>{ L.items.sort((a,b)=>a.c.x0-b.c.x0); let cur=null;
+      L.items.forEach(x=>{ if(cur&&x.c.x0-cur.x1<=0.7*hd){ cur.x1=Math.max(cur.x1,x.c.x1); cur.y0=Math.min(cur.y0,x.c.y0); cur.y1=Math.max(cur.y1,x.c.y1); cur.nd+=x.nd; cur.cs.push(x.c); }
+        else { if(cur) words.push(cur); cur={x0:x.c.x0,y0:x.c.y0,x1:x.c.x1,y1:x.c.y1,nd:x.nd,cs:[x.c]}; } }); if(cur) words.push(cur); });
+    const P=polyOf(C), A=polyArea(P); areas.push(A);
+    cells.push({poly:P,area:A,cx:(C.x0+C.x1)/2,cy:(C.y0+C.y1)/2,words:words.map(w=>({x0:w.x0,y0:w.y0,x1:w.x1,y1:w.y1,cx:(w.x0+w.x1)/2,cy:(w.y0+w.y1)/2,nd:w.nd,cs:w.cs})),id:C.id}); }
+  areas.sort((a,b)=>a-b); const med=areas.length?areas[areas.length>>1]:0;
+  if(med) for(let i=1;i<wc.length;i++){ const C=wc[i]; if(C.bd||C.dig.length||C.a<0.45*med||C.a>2.2*med) continue; const bb=(C.x1-C.x0+1)*(C.y1-C.y0+1); if(C.a/bb<0.3) continue;
+    const P=polyOf(C); empties.push({poly:P,area:polyArea(P),cx:(C.x0+C.x1)/2,cy:(C.y0+C.y1)/2,words:[],empty:true}); }
+  cells.forEach(c=>{ let x=0,y=0; c.poly.forEach(p=>{ x+=p[0]; y+=p[1]; }); c.cx=x/c.poly.length; c.cy=y/c.poly.length; });
+  return {cells,empties,hd,W,H,medArea:med}; }
+// ---- read the digit groups (browser): digits only, cell lines removed, one tile per number
+async function ocrCellWords(seg,W,msg){
+  await loadScriptOnce(TESS,()=>!!window.Tesseract);
+  const words=[]; seg.cells.forEach(c=>c.words.forEach(w=>words.push(w))); if(!words.length) return;
+  const worker=await window.Tesseract.createWorker('eng',1,{logger:m=>{ if(m&&m.status&&/load|init/.test(m.status)) msg(`OCR · ${m.status}${m.progress!=null?' '+Math.round(m.progress*100)+'%':''}`); }});
+  const PSM=(window.Tesseract.PSM||{}), TH=40, s=TH/seg.hd;
+  const tile=w=>{ const tw=Math.ceil((w.x1-w.x0+1)*s)+40, tht=Math.ceil((w.y1-w.y0+1)*s)+40, c=document.createElement('canvas'); c.width=tw; c.height=tht; const g=c.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,tw,tht); g.fillStyle='#000';
+    const b=Math.max(1,Math.ceil(s)); w.cs.forEach(cc=>{ for(let k=0;k<cc.px.length;k++){ const p=cc.px[k], x=p%W, y=(p-x)/W; g.fillRect(20+(x-w.x0)*s,20+(y-w.y0)*s,b,b); } }); return c; };
+  try{
+    await worker.setParameters({tessedit_char_whitelist:'0123456789',tessedit_pageseg_mode:PSM.SPARSE_TEXT||'11'});
+    const CH=240;
+    for(let o=0;o<words.length;o+=CH){ const part=words.slice(o,o+CH), tl=part.map(tile), cw=Math.max(...tl.map(t=>t.width))+30, chh=Math.max(...tl.map(t=>t.height))+30, cols=Math.max(1,Math.floor(2400/cw)), rows=Math.ceil(tl.length/cols);
+      const sh=document.createElement('canvas'); sh.width=cols*cw; sh.height=rows*chh; const g=sh.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,sh.width,sh.height);
+      tl.forEach((t,i)=>g.drawImage(t,(i%cols)*cw+15,Math.floor(i/cols)*chh+15));
+      msg(`Reading plot numbers… ${Math.min(o+CH,words.length)} / ${words.length}`);
+      const {data}=await worker.recognize(sh,{},{blocks:true,text:true}); const ws=[];
+      (data.blocks||[]).forEach(b=>(b.paragraphs||[]).forEach(p=>(p.lines||[]).forEach(l=>(l.words||[]).forEach(w=>ws.push(w))))); if(!ws.length&&data.words) data.words.forEach(w=>ws.push(w));
+      ws.forEach(w=>{ const t=(w.text||'').replace(/\D/g,''); if(!t) return; const cx=(w.bbox.x0+w.bbox.x1)/2, cy=(w.bbox.y0+w.bbox.y1)/2, i=Math.floor(cy/chh)*cols+Math.floor(cx/cw), W2=part[i]; if(W2) W2.read=(W2.read||'')+t; }); }
+    const bad=words.filter(w=>!w.read||w.read.length!==w.nd).slice(0,400);
+    if(bad.length){ await worker.setParameters({tessedit_pageseg_mode:PSM.SINGLE_WORD||'8'});
+      for(let i=0;i<bad.length;i++){ if(i%20===0) msg(`Re-reading unclear numbers… ${i} / ${bad.length}`); const {data}=await worker.recognize(tile(bad[i])); const t=(data.text||'').replace(/\D/g,''); if(t&&(!bad[i].read||Math.abs(t.length-bad[i].nd)<Math.abs(bad[i].read.length-bad[i].nd))) bad[i].read=t; } }
+  } finally { try{ await worker.terminate(); }catch(_){} }
+}
+function packCells(seg){ const strip=c=>({poly:c.poly,area:Math.round(c.area),cx:Math.round(c.cx*10)/10,cy:Math.round(c.cy*10)/10,empty:!!c.empty,
+    words:c.words.map(w=>({t:w.read||'',nd:w.nd,cx:Math.round(w.cx),cy:Math.round(w.cy)}))});
+  return {cells:seg.cells.map(strip),empties:seg.empties.map(strip),hd:seg.hd,medArea:seg.medArea}; }
+async function buildCellLayer(im,W,H,msg){
+  msg('Finding the plot cells on the drawing…'); await new Promise(r=>setTimeout(r,20));
+  const cv=document.createElement('canvas'); cv.width=W; cv.height=H; const g=cv.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,W,H); g.drawImage(im,0,0,W,H);
+  const seg=segmentPlan(g.getImageData(0,0,W,H).data,W,H);
+  if(!seg.cells.length) return {cells:[],empties:[],hd:seg.hd,reason:seg.reason||'no numbered cells found'};
+  msg(`${seg.cells.length} numbered cells found — reading their numbers…`); await ocrCellWords(seg,W,msg); return packCells(seg); }
+// ---- matching
+const CONF_PAIRS=['08','06','09','17','14','27','38','35','39','56','58','68','89','49','23','13','25','34','69','45'];
+const CONF_SET=new Set(); CONF_PAIRS.forEach(p=>{ CONF_SET.add(p); CONF_SET.add(p[1]+p[0]); });
+function numSim(a,b){ a=String(a); b=String(b||''); if(!b) return 0; if(a===b) return 1; const n=a.length, m=b.length, D=[];
+  for(let i=0;i<=n;i++){ D[i]=[i*0.8]; } for(let j=1;j<=m;j++) D[0][j]=j*0.8;
+  for(let i=1;i<=n;i++) for(let j=1;j<=m;j++){ const x=a[i-1], y=b[j-1], c=x===y?0:CONF_SET.has(x+y)?0.35:1; D[i][j]=Math.min(D[i-1][j-1]+c,D[i-1][j]+0.8,D[i][j-1]+0.8); }
+  return Math.max(0,1-D[n][m]/n); }
+function pairScore(nums,reads){ // best one-to-one use of the cell's reads for the villa's numbers
+  const R=reads.filter(r=>r.t); if(!R.length) return {s:0,used:[]}; let best={s:0,used:[]};
+  const rec=(i,used,acc,map)=>{ if(i===nums.length){ const s=acc/nums.length; if(s>best.s) best={s,used:map.slice()}; return; }
+    rec(i+1,used,acc,map.concat([-1]));
+    R.forEach((r,k)=>{ if(used&(1<<k)) return; const lenOK=!r.nd||r.nd===String(nums[i]).length; rec(i+1,used|(1<<k),acc+numSim(nums[i],r.t)*(lenOK?1:0.45),map.concat([k])); }); };
+  if(R.length<=6) rec(0,0,0,[]); return best; }
+function clipHalf(P,nx,ny,c){ const out=[], f=p=>p[0]*nx+p[1]*ny-c; for(let i=0;i<P.length;i++){ const A=P[i], B=P[(i+1)%P.length], fa=f(A), fb=f(B);
+    if(fa<=0) out.push(A); if((fa<0&&fb>0)||(fa>0&&fb<0)){ const t=fa/(fa-fb); out.push([A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t]); } } return out; }
+function cellRect(P){ const r=minRect(P), A=polyArea(P), k=Math.sqrt(Math.min(1,A/Math.max(1e-9,r.w*r.h))); let cx=0,cy=0,a=0;
+  for(let i=0,j=P.length-1;i<P.length;j=i++){ const cr=P[j][0]*P[i][1]-P[i][0]*P[j][1]; a+=cr; cx+=(P[j][0]+P[i][0])*cr; cy+=(P[j][1]+P[i][1])*cr; }
+  if(Math.abs(a)>1e-9){ cx/=3*a; cy/=3*a; } else { cx=r.cx; cy=r.cy; }
+  return {cx,cy,w:r.w*k,h:r.h*k,rot:r.rot}; }
+function phaseOf(name){ const n=norm(name).replace(/\(.*$/,'').replace(/(?:villas?|plots?|units?|houses?)/g,'').trim(); return n; }
+function assignCells(numB,keys,CL){
+  const cells=CL.cells.concat(CL.empties||[]).map((c,i)=>Object.assign({},c,{i,cap:c.words.length>=4?2:1,got:[]})), out=new Map(), cand=[];
+  const V=numB.map(b=>({b,N:keys.get(b.key).nums.map(String),ph:phaseOf(b.name)}));
+  V.forEach((v,vi)=>cells.forEach(c=>{ const ps=pairScore(v.N,c.words); if(ps.s>=0.4) cand.push({vi,ci:c.i,s:ps.s,used:ps.used}); }));
+  const byV=new Map(); cand.forEach(x=>{ (byV.get(x.vi)||byV.set(x.vi,[]).get(x.vi)).push(x); }); byV.forEach(l=>l.sort((a,b)=>b.s-a.s));
+  // margin: how clearly the best cell beats the 2nd for this villa
+  cand.forEach(x=>{ const l=byV.get(x.vi); x.m=l[0]===x?(x.s-(l[1]?l[1].s:0)):0; });
+  const vDone=new Set(), take=(x,how)=>{ const c=cells[x.ci]; c.got.push({vi:x.vi,used:x.used}); vDone.add(x.vi); out.set(V[x.vi].b.key,{c,x,how}); };
+  // phase dominance: if the same plot numbers exist in several phases, prefer the phase this plan clearly shows
+  const phCount=new Map(); cand.forEach(x=>{ if(x.s>=0.95) phCount.set(V[x.vi].ph,(phCount.get(V[x.vi].ph)||0)+1); }); const phMax=Math.max(1,...phCount.values());
+  cand.forEach(x=>{ x.w=x.s+0.03*((phCount.get(V[x.vi].ph)||0)/phMax); });
+  // GLOBAL optimal assignment (Hungarian): every villa ↔ at most one cell, maximising the total match —
+  // so one misread cell cannot steal another villa's plot
+  const rows=[...byV.keys()], slots=[]; cells.forEach(c=>{ for(let k=0;k<c.cap;k++) slots.push(c.i); });
+  const near=(a,b)=>a!==b&&Math.hypot(a.cx-b.cx,a.cy-b.cy)<2.2*Math.sqrt(Math.max(a.area,b.area));
+  const adj=cells.map(c=>cells.filter(d=>near(c,d)).map(d=>d.i));
+  const hung=bonus=>{ const n=rows.length, m=slots.length+n, INF=1e9, Cm=new Float64Array(n*m).fill(5), rowOf=new Map(rows.map((v,i)=>[v,i])), bx=new Map(), res=new Map();
+    cand.forEach(x=>{ const i=rowOf.get(x.vi), w=x.w+(bonus?bonus(x):0); if(w<0.5) return; slots.forEach((ci,j)=>{ if(ci!==x.ci) return; const c=1.3-w; if(c<Cm[i*m+j]){ Cm[i*m+j]=c; bx.set(i+'|'+j,x); } }); });
+    for(let i=0;i<n;i++) Cm[i*m+slots.length+i]=0.8;
+    if(!n) return res; const u=new Float64Array(n+1), v=new Float64Array(m+1), p=new Int32Array(m+1), way=new Int32Array(m+1);
+    for(let i=1;i<=n;i++){ p[0]=i; let j0=0; const minv=new Float64Array(m+1).fill(INF), used=new Uint8Array(m+1);
+      do{ used[j0]=1; const i0=p[j0]; let d=INF, j1=0;
+        for(let j=1;j<=m;j++) if(!used[j]){ const cur=Cm[(i0-1)*m+j-1]-u[i0]-v[j]; if(cur<minv[j]){ minv[j]=cur; way[j]=j0; } if(minv[j]<d){ d=minv[j]; j1=j; } }
+        for(let j=0;j<=m;j++){ if(used[j]){ u[p[j]]+=d; v[j]-=d; } else minv[j]-=d; } j0=j1; } while(p[j0]!==0);
+      do{ const j1=way[j0]; p[j0]=p[j1]; j0=j1; } while(j0); }
+    for(let j=1;j<=slots.length;j++){ const i=p[j]; if(!i) continue; const x=bx.get((i-1)+'|'+(j-1)); if(x) res.set(x.vi,x); }
+    return res; };
+  // pass 1: reads only · passes 2–3: plus neighbourhood consistency (a villa's neighbours on the plan carry nearby plot numbers)
+  let A=hung(null);
+  for(let it=0;it<2;it++){ const at=new Map(); A.forEach(x=>{ (at.get(x.ci)||at.set(x.ci,[]).get(x.ci)).push(V[x.vi]); });
+    const bonus=x=>{ const v=V[x.vi]; for(const j of adj[x.ci]){ for(const w of (at.get(j)||[])){ if(w===v||w.ph!==v.ph) continue; for(const a1 of v.N) for(const b1 of w.N) if(Math.abs(+a1-+b1)<=4) return 0.15; } } return 0; };
+    const B=hung(bonus); B.forEach(x=>{ x.nbc=bonus(x)>0; }); A=B; }
+  A.forEach(x=>take(x,'read'));
+  // leftovers: neighbours (±1/±2 plot numbers of the same phase, already placed next door) confirm weaker reads
+  const placedNum=new Map(); out.forEach((r,k)=>{ const v=V.find(q=>q.b.key===k); v.N.forEach(nn=>placedNum.set(v.ph+'|'+nn,r.c)); });
+  cand.forEach(x=>{ if(vDone.has(x.vi)) return; const v=V[x.vi], c=cells[x.ci]; let nb=0;
+    v.N.forEach(nn=>[+nn-2,+nn+2,+nn-1,+nn+1].forEach(q=>{ const pc=placedNum.get(v.ph+'|'+q); if(pc&&pc!==c&&near(pc,c)) nb=1; })); x.s2=x.s+0.2*nb; x.nb=nb; });
+  cand.filter(x=>!vDone.has(x.vi)&&x.s2>=0.55).sort((a,b)=>b.s2-a.s2).forEach(x=>{ if(vDone.has(x.vi)) return; const c=cells[x.ci]; if(c.got.length>=c.cap) return; take(x,x.nb?'neighbour':'read'); });
+  // unreadable cells: a villa still missing goes to the free cell sitting between its placed neighbours (±2 plot numbers, same phase)
+  { const holder=new Map(); out.forEach((r,k)=>{ const v=V.find(q=>q.b.key===k); v.N.forEach(nn=>holder.set(v.ph+'|'+nn,r.c)); });
+    const opts=[]; V.forEach((v,vi)=>{ if(vDone.has(vi)) return; const nbC=new Set(); v.N.forEach(nn=>[-2,-1,1,2].forEach(dd=>{ const c=holder.get(v.ph+'|'+(+nn+dd)); if(c) nbC.add(c); }));
+      if(!nbC.size) return; const sc=cells.filter(f=>!f.got.length).map(f=>{ let k=0; nbC.forEach(c=>{ if(near(f,c)) k++; }); const rd=pairScore(v.N,f.words).s; return {f,k:k+rd}; }).filter(x=>x.k>=1).sort((a,b)=>b.k-a.k);
+      if(sc.length&&(sc.length===1||sc[0].k-sc[1].k>=0.5)) opts.push({vi,f:sc[0].f,k:sc[0].k,nb:[...nbC]}); });
+    opts.sort((a,b)=>b.k-a.k).forEach(o=>{ if(vDone.has(o.vi)||o.f.got.length) return; take({vi:o.vi,ci:o.f.i,s:0.3,used:V[o.vi].N.map(()=>-1)},'inferred'); }); }
+  // results with footprints
+  const res=new Map();
+  out.forEach(({c,x,how},key)=>{ const v=V[x.vi]; let P=c.poly;
+    if(c.got.length>1){ const mine=c.got.find(g=>g.vi===x.vi), oth=c.got.find(g=>g.vi!==x.vi), cen=g=>{ const ws=g.used.filter(u=>u>=0).map(u=>c.words.filter(w=>w.t)[u]); return ws.length?[ws.reduce((s,w)=>s+w.cx,0)/ws.length,ws.reduce((s,w)=>s+w.cy,0)/ws.length]:[c.cx,c.cy]; };
+      const a=cen(mine), b=cen(oth), nx=b[0]-a[0], ny=b[1]-a[1], mid=[(a[0]+b[0])/2,(a[1]+b[1])/2]; const Q=clipHalf(P,nx,ny,nx*mid[0]+ny*mid[1]); if(Q.length>=3) P=Q; }
+    const reads=c.words.filter(w=>w.t).map(w=>w.t), exact=x.s>=0.999;
+    const fixed=v.N.filter((n,i)=>x.used[i]>=0&&c.words.filter(w=>w.t)[x.used[i]].t!==n);
+    const conf=how==='inferred'?'low':exact&&how==='read'?'high':x.s>=0.72?'medium':'low';
+    const issues=[]; if(fixed.length) issues.push(`scan read “${reads.join(' / ')}” — corrected to ${v.N.join(' & ')}`);
+    if(c.got.length>1) issues.push('two villas share one outlined cell on the drawing — the cell was split between them');
+    res.set(key,{conf,rect:cellRect(P),poly:P,label:reads.join(' / ')||'(unreadable)',score:Math.round(x.s*100),li:-1,
+      how:`plot cell with ${reads.length?'numbers “'+reads.join(' / ')+'”':'unreadable numbers'} → ${v.N.join(' & ')}${how==='neighbour'?' (confirmed by the neighbouring plots)':how==='inferred'?' (numbers unreadable — inferred: the free cell between its neighbouring plots)':''} · footprint = the cell outline`,issues}); });
+  const twins=new Map(); V.forEach(v=>{ const k=v.N.join('&'); (twins.get(k)||twins.set(k,[]).get(k)).push(v); });
+  twins.forEach(l=>{ if(l.length<2) return; const won=l.filter(v=>res.has(v.b.key)); l.forEach(v=>{ if(!res.has(v.b.key)&&won.length) res.set(v.b.key,{conf:'none',how:`same plot numbers as “${won[0].b.name}” (another phase) — only one cell with ${v.N.join(' & ')} is on this plan`,issues:[]}); }); });
+  return res; }
+
 /* ---------- the matcher ---------- */
 const ZRX=/(?:^|[^a-z])(zone|sector|area|part|phase|portion|section|pour|bay|قطاع|منطقه|جزء|مرحله)\s*[-#.:]?\s*([a-z]?\d{1,3}[a-z]?|[a-z])(?:[^a-z0-9]|$)/;
 function floorsFrom(text){ const t=norm(text); let m;
@@ -3842,11 +4046,18 @@ function floorsFrom(text){ const t=norm(text); let m;
   if((m=t.match(/(?:^|[^0-9])(\d{1,2})\s*(?:floors|floor|storeys|storey|stories|levels|طوابق|ادوار)(?:[^a-z]|$)/))) return +m[1];
   return null; }
 function detectLayout(P,MP,L,vec,pix){
-  const W=L.imgW, H=L.imgH, mpp=L.scale>0?L.scale:(vec.mpp||0), labels=vec.labels||[], m=P.m, bov=getBldOv(m);
+  const W=L.imgW, H=L.imgH, mpp=L.scale>0?L.scale:(vec.mpp||0), labels=(vec.labels||[]).map(l=>l.nums===undefined?Object.assign({},l,{nums:numsOfLabel(l.text)}):l), m=P.m, bov=getBldOv(m);
   const polys=(vec.polys||[]).map(p=>{ let a=Infinity,b=Infinity,c=-Infinity,d=-Infinity; for(const q of p){ if(q[0]<a)a=q[0]; if(q[1]<b)b=q[1]; if(q[0]>c)c=q[0]; if(q[1]>d)d=q[1]; } return {pts:p,a:polyArea(p),bb:[a,b,c,d]}; });
   const extA=W*H, maxA=0.35*extA, minAbs=mpp?12/(mpp*mpp):extA*2e-5;
   const blds=MP.blds, keys=new Map();
-  blds.forEach(b=>{ const w=m.wbsById[b.key]||{}; keys.set(b.key,{n:nameKey(b.name),i:idOf(b.name),c:nameKey(w.code||''),t:tokSet(b.name)}); });
+  blds.forEach(b=>{ const w=m.wbsById[b.key]||{}, nums=numsOfName(b.name); keys.set(b.key,{n:nameKey(b.name),i:keyId(b.name,nums),c:nameKey(w.code||''),t:tokSet(b.name),nums}); });
+  // numbered plots: if a pair is printed as two separate numbers (not read as one label), join the two nearest ones
+  const numIdx=new Map(); labels.forEach((l,li)=>{ if(l.nums&&l.nums.length===1) (numIdx.get(l.nums[0])||numIdx.set(l.nums[0],[]).get(l.nums[0])).push(li); });
+  const haveSet=new Set(labels.filter(l=>l.nums&&l.nums.length>1).map(l=>l.nums.join(',')));
+  blds.forEach(b=>{ const K=keys.get(b.key); if(!K.nums||K.nums.length!==2||haveSet.has(K.nums.join(','))) return;
+    const A=numIdx.get(K.nums[0])||[], Bq=numIdx.get(K.nums[1])||[]; let best=null, bd=Infinity;
+    A.forEach(i=>Bq.forEach(j=>{ const a=labels[i], c=labels[j], d=Math.hypot(a.x-c.x,a.y-c.y); if(d<3.5*Math.max(a.h,c.h)&&d<bd){ bd=d; best=[a,c]; } }));
+    if(best){ const [a,c]=best, L=mkLabel(a.text+' '+c.text,(a.x+c.x)/2,(a.y+c.y)/2,Math.abs(a.y-c.y)+Math.max(a.h,c.h),Math.max(a.bw,c.bw,Math.abs(a.x-c.x)+a.bw),a.rot); L.combo=true; labels.push(L); } });
   // 1. candidate labels per building (single-letter id-only matches only as a last resort)
   const byB=new Map();
   blds.forEach(b=>{ const K=keys.get(b.key), strong=[], weak=[];
@@ -3866,12 +4077,13 @@ function detectLayout(P,MP,L,vec,pix){
         if(Math.abs(pe)>0.5*a.h&&Math.abs(pe)<3.6*a.h&&(Math.abs(al)<0.6*a.h||lft<0.6*a.h)){ table.add(i); grew=true; break; } } } }
   byB.forEach((cs,k)=>byB.set(k,cs.filter(c=>!table.has(c.li))));
   const segs=vec.segs||[];
-  const inCache=new Map(), inside=li=>{ if(inCache.has(li)) return inCache.get(li); const l=labels[li], mn=Math.max(minAbs,4*l.bw*l.h), r=[];
+  const fac=l=>l.nums?1.3:4;
+  const inCache=new Map(), inside=li=>{ if(inCache.has(li)) return inCache.get(li); const l=labels[li], mn=Math.max(minAbs,fac(l)*l.bw*l.h), r=[];
     for(const o of polys){ if(o.a<mn||o.a>maxA||l.x<o.bb[0]||l.x>o.bb[2]||l.y<o.bb[1]||l.y>o.bb[3]) continue; if(inPoly(l.x,l.y,o.pts)) r.push(o); }
     r.sort((a,b)=>a.a-b.a); inCache.set(li,r); return r; };
   const polysAt=(x,y,mn)=>{ const r=[]; for(const o of polys){ if(o.a<mn||o.a>maxA||x<o.bb[0]||x>o.bb[2]||y<o.bb[1]||y>o.bb[3]) continue; if(inPoly(x,y,o.pts)) r.push(o); } return r.sort((a,b)=>a.a-b.a); };
   // leader line: a short segment starting at the label box, ending inside an outline (one or two hops)
-  const ldCache=new Map(), leader=li=>{ if(ldCache.has(li)) return ldCache.get(li); const l=labels[li], t=l.rot*Math.PI/180, c=Math.cos(t), sn=Math.sin(t), mn=Math.max(minAbs,4*l.bw*l.h);
+  const ldCache=new Map(), leader=li=>{ if(ldCache.has(li)) return ldCache.get(li); const l=labels[li], t=l.rot*Math.PI/180, c=Math.cos(t), sn=Math.sin(t), mn=Math.max(minAbs,fac(l)*l.bw*l.h);
     const near=(x,y)=>{ const dx=x-l.x, dy=y-l.y, u=dx*c+dy*sn, v=-dx*sn+dy*c; return Math.abs(u)<=l.bw/2+1.5*l.h&&Math.abs(v)<=l.h/2+1.5*l.h; };
     let res=[];
     for(const q of segs){ let E=null; if(near(q[0],q[1])) E=[q[2],q[3]]; else if(near(q[2],q[3])) E=[q[0],q[1]]; else continue; if(near(E[0],E[1])) continue;
@@ -3891,9 +4103,74 @@ function detectLayout(P,MP,L,vec,pix){
     chosen.set(b.key,c); usedPos.push({x:l.x,y:l.y,h:l.h}); }
   const pts=[...chosen.entries()].map(([k,c])=>({k,x:labels[c.li].x,y:labels[c.li].y}));
   const holdsOther=(o,k)=>pts.some(p=>p.k!==k&&p.x>=o.bb[0]&&p.x<=o.bb[2]&&p.y>=o.bb[1]&&p.y<=o.bb[3]&&inPoly(p.x,p.y,o.pts));
+  // 2b. NUMBERED PLOTS — "Villas S1A (209 & 210)": each number is found on its own, each number's own cell is taken,
+  //     and the villa footprint is the union of its cells (209 cell + 210 cell next to it).
+  const numRes=new Map(); let numB=blds.filter(b=>{ const K=keys.get(b.key); return K.nums&&K.nums.length; });
+  if(numB.length&&vec.cells&&vec.cells.cells&&vec.cells.cells.length){                 // scanned plan: cell-first engine
+    assignCells(numB,keys,vec.cells).forEach((r,k)=>numRes.set(k,r));
+    if(vec.cells.cells.length>=10) numB=[]; else numB=numB.filter(b=>!numRes.has(b.key)); }   // trust the cell engine; no loose-text guesses
+  if(numB.length){
+    const tok=[], byN=new Map();
+    labels.forEach((l,li)=>{ if(!l.nums||l.combo||table.has(li)) return; const k=l.nums.length, t=l.rot*Math.PI/180;
+      l.nums.forEach((n,j)=>{ const f=k===1?0:(j/(k-1)-0.5)*0.7*l.bw;                     // "209 210" in one run → split along the text
+        const T={n,li,x:l.x+f*Math.cos(t),y:l.y+f*Math.sin(t),h:l.h,bw:k===1?l.bw:l.bw/k,rot:l.rot,nums:[n],text:String(n)}; tok.push(T); (byN.get(n)||byN.set(n,[]).get(n)).push(T); }); });
+    const cellCache=new Map(), cellOf=(T,N)=>{ const ck=T.li+'|'+T.n+'|'+(N||[]).join(','); if(cellCache.has(ck)) return cellCache.get(ck); let res=null;
+      const mn=Math.max(minAbs,1.3*T.bw*T.h);
+      const own=polysAt(T.x,T.y,mn).filter(o=>!tok.some(U=>U!==T&&U.n!==T.n&&!(N||[]).includes(U.n)&&U.x>=o.bb[0]&&U.x<=o.bb[2]&&U.y>=o.bb[1]&&U.y<=o.bb[3]&&inPoly(U.x,U.y,o.pts)));
+      if(own.length) res={pts:own[0].pts,src:'poly',poly:own[0]};
+      else if(pix){ const rf=regionFoot(pix,T,1.2); if(rf) res={pts:rectCorners(rf),src:'trace'}; }
+      cellCache.set(ck,res); return res; };
+    const used=new Set();
+    const solve=b=>{ const N=keys.get(b.key).nums, C=N.map(n=>(byN.get(n)||[]).filter(T=>!used.has(T)));
+      if(C.every(c=>!c.length)) return null;
+      let best=null;
+      const starts=C.map((c,i)=>({c,i})).filter(x=>x.c.length).sort((a,b)=>a.c.length-b.c.length)[0];
+      for(const T0 of starts.c){ const pick=N.map(()=>null); pick[starts.i]=T0; let cost=0; const cell0=cellOf(T0,N);
+        const reach=Math.max(9*T0.h,cell0?Math.sqrt(polyArea(cell0.pts))*2.6:0);
+        C.forEach((c,i)=>{ if(i===starts.i) return; let bt=null,bd=Infinity; c.forEach(T=>{ const d=Math.hypot(T.x-T0.x,T.y-T0.y); if(d<bd){ bd=d; bt=T; } });
+          if(bt&&bd<=reach){ pick[i]=bt; cost+=bd; } else cost+=reach*3; });
+        cost-=pick.filter(T=>T&&cellOf(T,N)).length*1e-3;
+        if(!best||cost<best.cost) best={pick,cost}; }
+      return best; };
+    // villas whose numbers sit closest together are fixed first, so a stray duplicate of "210" can't steal the real one
+    let todo=numB.slice();
+    while(todo.length){ let bestB=null,bestS=null;
+      for(const b of todo){ const S=solve(b); const q=S?S.cost/(S.pick.filter(Boolean).length||1):Infinity; if(!bestS||q<bestS.q){ bestB=b; bestS=S?Object.assign(S,{q}):{q:Infinity,pick:null}; } }
+      todo=todo.filter(b=>b!==bestB); if(!bestS.pick) continue;
+      const N=keys.get(bestB.key).nums, pick=bestS.pick, found=pick.filter(Boolean); found.forEach(T=>used.add(T));
+      const cells0=found.map(T=>cellOf(T,N)), cells=cells0.filter((c,i)=>!c||cells0.findIndex(d=>d&&d.pts===c.pts)===i||!c.poly), pts=[], issues=[];
+      cells.forEach(c=>{ if(c) pts.push(...c.pts); });
+      const miss=N.filter((n,i)=>!pick[i]), noCell=N.filter((n,i)=>pick[i]&&!cellOf(pick[i],N));
+      let inferred=0;
+      // smart: a number is missing (not printed / not readable) → take the UNLABELLED neighbouring cell of the same size, if exactly one exists
+      if(miss.length&&cells.some(Boolean)){ const base=cells.find(Boolean), r0=minRect(base.pts), A0=polyArea(base.pts), t=r0.rot*Math.PI/180, ux=Math.cos(t), uy=Math.sin(t), vx=-uy, vy=ux;
+        const probes=[[ux,uy,r0.w],[-ux,-uy,r0.w],[vx,vy,r0.h],[-vx,-vy,r0.h]].map(([dx,dy,d])=>[r0.cx+dx*d,r0.cy+dy*d]);
+        const free=c=>!tok.some(U=>{ const bb=c.bb; return (!bb||U.x>=bb[0]&&U.x<=bb[2]&&U.y>=bb[1]&&U.y<=bb[3])&&inPoly(U.x,U.y,c.pts); });
+        const cand=[];
+        probes.forEach(([px,py])=>{ let c=null;
+          const pp=polysAt(px,py,Math.max(minAbs,0.4*A0)).filter(o=>o.a<=2.2*A0&&o!==base.poly);
+          if(pp.length) c={pts:pp[0].pts,bb:pp[0].bb,a:pp[0].a};
+          else if(pix){ const rf=regionFoot(pix,{x:px,y:py,h:Math.sqrt(A0)*0.15,bw:Math.sqrt(A0)*0.15,rot:r0.rot},1.0); if(rf&&rf.area>=0.4*A0&&rf.area<=2.2*A0) c={pts:rectCorners(rf),a:rf.area}; }
+          if(c&&free(c)&&!cand.some(q=>Math.abs(minRect(q.pts).cx-minRect(c.pts).cx)<1&&Math.abs(minRect(q.pts).cy-minRect(c.pts).cy)<1)) cand.push(c); });
+        cand.sort((a,b)=>Math.abs(Math.log(a.a/A0))-Math.abs(Math.log(b.a/A0)));
+        if(cand.length===1||(cand.length>1&&Math.abs(Math.log(cand[0].a/A0))<0.1&&Math.abs(Math.log(cand[1].a/A0))>0.35)){ pts.push(...cand[0].pts); inferred=miss.length;
+          issues.push(`plot ${miss.join(', ')}: number not printed / not readable — the unlabelled neighbouring cell of the same size was used`); }
+        else issues.push(`plot ${miss.join(', ')} not found next to ${found.map(T=>T.n).join(', ')}${cand.length>1?` (${cand.length} unlabelled neighbours — could not tell which)`:''} — footprint uses the plot(s) found`); }
+      if(noCell.length) issues.push(`plot ${noCell.join(', ')} has no closed outline around its number`);
+      const dup=N.filter(n=>(byN.get(n)||[]).length>1); if(dup.length) issues.push(`number ${dup.join(', ')} appears more than once on the plan — the one next to its pair was used`);
+      let rect,conf,how;
+      if(pts.length){ rect=minRect(pts); const allCells=!miss.length&&!noCell.length, vecCells=cells.every(c=>!c||c.src==='poly');
+        conf=allCells?(vecCells?'high':'medium'):'medium';
+        how=`plot number${found.length>1?'s':''} ${found.map(T=>T.n).join(' + ')} found individually — footprint = ${cells.filter(Boolean).length+inferred>1?'union of their cells':'its cell'}${inferred?' + inferred neighbour':''}${vecCells?'':' (outline traced on the image)'}`; }
+      else { const cx=found.reduce((s,T)=>s+T.x,0)/found.length, cy=found.reduce((s,T)=>s+T.y,0)/found.length, o=bov[bestB.key]||{}, sc=mpp||(W/400);
+        let rot=((found[0].rot%180)+180)%180; if(rot>90) rot-=180;
+        rect={cx,cy,w:(+o.W>0?+o.W:24)/sc,h:(+o.D>0?+o.D:14)/sc,rot}; conf='low'; how=`plot number${found.length>1?'s':''} ${found.map(T=>T.n).join(' + ')} found, but no outline around them — default size`; }
+      numRes.set(bestB.key,{conf,how,label:found.map(T=>T.n).join(' + '),score:100,rect,issues,li:found[0].li}); } }
   // 3. footprints
   const R={}, usedPoly=new Map(), diag=Math.hypot(W,H);
-  blds.forEach(b=>{ const c=chosen.get(b.key);
+  blds.forEach(b=>{ if(numRes.has(b.key)){ R[b.key]=numRes.get(b.key); return; }
+    if(keys.get(b.key).nums&&keys.get(b.key).nums.length){ R[b.key]={conf:'none',how:`plot number(s) ${keys.get(b.key).nums.join(' & ')} not found on the plan`}; return; }
+    const c=chosen.get(b.key);
     if(!c){ R[b.key]={conf:'none',how:`no label naming “${b.name}” (or its WBS code) was found on the plan`}; return; }
     const l=labels[c.li], cs=byB.get(b.key), issues=[]; let poly=null, rect=null, conf, how;
     const twin=cs.filter(x=>x!==c&&tier(x.s)===tier(c.s)&&(inside(x.li).length||leader(x.li).length)&&Math.hypot(labels[x.li].x-l.x,labels[x.li].y-l.y)>5*l.h);
@@ -3903,11 +4180,11 @@ function detectLayout(P,MP,L,vec,pix){
     if(ins.length){ poly=ins[0]; conf='high'; how='label sits inside a closed outline on the drawing'; }
     else if(ldr.length){ poly=ldr[0]; conf='high'; how='label is linked to its outline by a leader line'; }
     else if(polys.length){ let best=null, bd=Infinity; const lim=Math.max(4*l.h,0.03*diag);
-      for(const o of polys){ if(o.a<Math.max(minAbs,4*l.bw*l.h)||o.a>maxA) continue;
+      for(const o of polys){ if(o.a<Math.max(minAbs,fac(l)*l.bw*l.h)||o.a>maxA) continue;
         const dx=Math.max(o.bb[0]-l.x,0,l.x-o.bb[2]), dy=Math.max(o.bb[1]-l.y,0,l.y-o.bb[3]), dd=Math.hypot(dx,dy); if(dd>lim||dd>bd) continue;
         if(dd===bd&&best&&o.a>=best.a) continue; if(holdsOther(o,b.key)) continue; best=o; bd=dd; }
       if(best){ poly=best; conf='medium'; how='label is outside the outline (leader) — nearest outline used'; } }
-    if(!poly&&pix){ const rf=regionFoot(pix,l); if(rf){ rect=rf; conf='medium'; how='outline traced around the label on the image'; } }
+    if(!poly&&pix){ const rf=regionFoot(pix,l,l.nums?1.2:6); if(rf){ rect=rf; conf='medium'; how='outline traced around the label on the image'; } }
     if(poly){ rect=minRect(poly.pts); const u=usedPoly.get(poly); if(u){ issues.push(`shares its outline with “${u}”`); conf=conf==='high'?'medium':conf; } else usedPoly.set(poly,b.name); }
     if(!rect){ const o=bov[b.key]||{}, sc=mpp||(W/400), w=(+o.W>0?+o.W:30)/sc, h=(+o.D>0?+o.D:20)/sc; let rot=((l.rot%180)+180)%180; if(rot>90) rot-=180;
       rect={cx:l.x,cy:l.y,w,h,rot}; conf='low'; how='label found but no outline around it — default size, orientation taken from the label'; }
@@ -3932,13 +4209,13 @@ function detectLayout(P,MP,L,vec,pix){
   const list=blds.filter(b=>R[b.key].rect);
   if(mpp) list.forEach(b=>{ const r=R[b.key].rect, w=r.w*mpp, h=r.h*mpp; if(h<3||w>800) R[b.key].issues.push(`unusual size ${w.toFixed(0)} × ${h.toFixed(0)} m — check the scale / outline`); });
   for(let i=0;i<list.length;i++) for(let j=i+1;j<list.length;j++){ const a=R[list[i].key], c=R[list[j].key], ov=rectsOverlap(a.rect,c.rect);
-    if(ov>0.25*Math.min(a.rect.h,c.rect.h)){ a.issues.push(`overlaps “${list[j].name}”`); c.issues.push(`overlaps “${list[i].name}”`); } }
+    if(ov>0.35*Math.min(a.rect.h,c.rect.h)){ a.issues.push(`overlaps “${list[j].name}”`); c.issues.push(`overlaps “${list[i].name}”`); } }
   const ls=list.filter(b=>R[b.key].conf==='high').map(b=>R[b.key].rect.w*(mpp||0)).sort((a,b)=>a-b), med=ls.length?ls[ls.length>>1]:0;
   // 6. write the layout
   L.place={}; L.seq={}; L.auto={}; const n={high:0,medium:0,low:0,none:0};
   blds.forEach(b=>{ const r=R[b.key]; n[r.conf]++; L.names[b.key]=b.name;
     if(r.rect){ L.place[b.key]={cx:r.rect.cx,cy:r.rect.cy,w:r.rect.w,h:r.rect.h,rot:r.rect.rot}; L.seq[b.key]=r.seq; }
-    L.auto[b.key]={conf:r.conf,how:r.how,label:r.label||'',floors:r.floors||null,floorsApplied:!!r.floorsApplied,seqSrc:r.seqSrc||'',issues:r.issues||[]}; });
+    L.auto[b.key]={conf:r.conf,how:r.how,label:r.label||'',poly:r.poly?r.poly.map(p=>[Math.round(p[0]),Math.round(p[1])]):undefined,floors:r.floors||null,floorsApplied:!!r.floorsApplied,seqSrc:r.seqSrc||'',issues:r.issues||[]}; });
   L.detect={when:new Date().toISOString(),src:vec.src||'',labels:labels.length,outlines:polys.length,tables:table.size,n,
     scaleWarn:mpp&&med&&(med<6||med>400)?`typical building length came out as ${med.toFixed(0)} m — the scale is probably wrong; re-calibrate`:''};
   return L.detect; }
@@ -3955,7 +4232,7 @@ function renderMp(host){
   const s=()=>layoutScale(L), placed=()=>blds.filter(b=>L.place[b.key]).length, K=projKey(m);
   const save=()=>{ saveLayout(m,L); MAPVER++; }, rerender=()=>U.show('mp');
   const intro=el('div','banner-info');
-  intro.innerHTML=`<b>Automatic masterplan positioning.</b> Load the site masterplan and every building / zone from the WBS is found on it automatically: its <b>label</b> is matched to the WBS name or code, its <b>outline</b> on the drawing gives the exact position, size and orientation, <b>G+n</b> notes give the floor count, and <b>zone labels</b> inside a building give the work-front direction. Each result gets a confidence rating so you only need to look at the amber and red rows.
+  intro.innerHTML=`<b>Automatic masterplan positioning.</b> Load the site masterplan and every building / zone from the WBS is found on it automatically: its <b>label</b> is matched to the WBS name or code — or, for numbered plots such as <i>“Villa S1A (265 &amp; 266)”</i>, to the plot numbers printed on the plan (“265 / 266”), its <b>outline</b> on the drawing gives the exact position, size and orientation, <b>G+n</b> notes give the floor count, and <b>zone labels</b> inside a building give the work-front direction. Each result gets a confidence rating so you only need to look at the amber and red rows.
     <br/><b>Best accuracy:</b> <b>DXF</b> from AutoCAD (real coordinates and units — no calibration). <b>PDF</b> exported from CAD is next (scale read from the “1:N” title block). <b>Images / scans</b> use text recognition (OCR) and need the scale set once with 📏.`;
   host.appendChild(intro);
   const sub=L.imgW?`${esc(L.imgName||'masterplan')} · ${L.imgW}×${L.imgH} px · ${L.scale>0?`1 px = ${fN(s(),4)} m`:'scale not set'} · site ${fN(L.imgW*s(),0)} × ${fN(L.imgH*s(),0)} m · ${placed()} of ${blds.length} buildings / zones positioned`:`no masterplan loaded · ${blds.length} buildings / zones detected from the WBS`;
@@ -4001,6 +4278,7 @@ function renderMp(host){
     const V=MPE.view; ctx.save(); ctx.translate(V.tx,V.ty); ctx.scale(V.k,V.k);
     if(img) ctx.drawImage(img,0,0,L.imgW,L.imgH); else { ctx.fillStyle='#fff'; ctx.fillRect(0,0,L.imgW,L.imgH); }
     ctx.strokeStyle='#94a3b8'; ctx.lineWidth=1/V.k; ctx.strokeRect(0,0,L.imgW,L.imgH);
+    blds.forEach(b=>{ const A=L.auto[b.key]; if(!A||!A.poly||!L.place[b.key]) return; ctx.beginPath(); A.poly.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1])); ctx.closePath(); ctx.fillStyle='rgba(30,142,90,.10)'; ctx.fill(); ctx.strokeStyle=CC[confOf(b.key)]; ctx.lineWidth=1.6/V.k; ctx.stroke(); });
     blds.forEach(b=>{ const p=L.place[b.key]; if(!p) return; const C=corners(p), sel=MPE.sel===b.key, col=CC[confOf(b.key)];
       ctx.beginPath(); C.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y)); ctx.closePath();
       ctx.globalAlpha=sel?0.32:0.18; ctx.fillStyle=col; ctx.fill(); ctx.globalAlpha=1; ctx.lineWidth=(sel?3.5:2.2)/V.k; ctx.strokeStyle=sel?'#ffb000':col; ctx.stroke();
@@ -4110,7 +4388,9 @@ function renderMp(host){
           <td>${esc(A.how||'')}${A.issues&&A.issues.length?`<br/><b style="color:var(--crit)">${A.issues.map(esc).join(' · ')}</b>`:''}</td></tr>`; }).join('')}</tbody></table></div>`;
     box.querySelectorAll('tbody tr').forEach(tr=>tr.addEventListener('click',()=>selectB(tr.dataset.k))); }
   async function runDetect(vec){ busy('Matching the WBS buildings / zones to the labels and outlines on the plan…'); await new Promise(r=>setTimeout(r,30));
-    let pix=null; if(vec.raster){ const im=await loadPlanImage(m); if(im) pix=pixelsOf(im,L.imgW,L.imgH); }
+    let pix=null; if(vec.raster){ const im=await loadPlanImage(m); if(im){ pix=pixelsOf(im,L.imgW,L.imgH);
+        if(!vec.cells&&blds.some(b=>numsOfName(b.name).length)){ try{ vec.cells=await buildCellLayer(im,L.imgW,L.imgH,t=>busy(esc(t))); await imgPut(K+'|vec',JSON.stringify(vec)); }catch(e){ console.error(e); vec.cells={cells:[],empties:[],reason:e.message}; } } } }
+    busy('Matching the WBS villas / buildings to the plan…'); await new Promise(r=>setTimeout(r,20));
     detectLayout(P,MP,L,vec,pix); save(); busy(''); }
   const fileIn=pnl.querySelector('[data-a=file]'), impIn=pnl.querySelector('[data-a=ifile]');
   pnl.querySelector('[data-a=load]').addEventListener('click',()=>fileIn.click());
@@ -4371,7 +4651,7 @@ function ifcLink(P,MP,IM,ov,seqOf){
   const CR=compileRules(getRules()), codeIdx=new Map(); P.rows.forEach((r,i)=>codeIdx.set(norm(String(r.code)).trim(),i));
   const bByKey=new Map(MP.blds.map(b=>[b.key,b]));
   // 1. IFC building → WBS building
-  const keyOf=b=>{ const w=P.m.wbsById[b.key]||{}; return {n:nameKey(b.name),i:idOf(b.name),c:nameKey(w.code||''),t:tokSet(b.name)}; };
+  const keyOf=b=>{ const w=P.m.wbsById[b.key]||{}, nums=numsOfName(b.name); return {n:nameKey(b.name),i:keyId(b.name,nums),c:nameKey(w.code||''),t:tokSet(b.name),nums}; };
   const WK=MP.blds.map(b=>({b,K:keyOf(b)})), bmap={}, bsrc={};
   const vert=MP.blds.filter(b=>b.hasVert);
   IM.buildings.forEach(B=>{ if(ov.bmap[B.id]!=null){ bmap[B.id]=ov.bmap[B.id]||null; bsrc[B.id]='set by hand'; return; }
@@ -4633,13 +4913,15 @@ function kpiLive(P,wkey){
     grid.appendChild(kpiCard('BEI @ date',bei==null?'—':bei.toFixed(2),`${fN(FS.c.built[2])} complete ÷ ${fN(due)} planned to finish`,th(bei,0.95,0.85,true)));
     grid.appendChild(kpiCard('Activities @ date',`${fN(FS.c.built[2])} <small>done</small>`,`${fN(FS.c.built[1])} in progress · ${fN(FS.c.built[0])} not started`,'info'));
     grid.appendChild(kpiCard('Delayed @ date',fN(FS.c.delayed),'planned complete by this date but not complete',FS.c.delayed===0?'good':FS.c.delayed/(P.rows.length||1)<=0.05?'warn':'bad')); };
-  TL.subs.set('kpiLive',()=>{ if(!grid.isConnected){ TL.subs.delete('kpiLive'); return; } if(grid.offsetParent===null) return; draw(); });
+  let lastK=0;
+  TL.subs.set('kpiLive',()=>{ if(!grid.isConnected){ TL.subs.delete('kpiLive'); return; } if(grid.offsetParent===null) return;
+    const now=performance.now(); if(TL.playing&&now-lastK<200) return; lastK=now; draw(); });
   draw(); return p; }
 
 /* ---------------------------------------------------------------- register */
 window.P6EXT={ m4d:renderM4d, mp:renderMp, bim:renderBim, pva:renderPva, scx:renderScx, kpi:renderKpi, map:renderMap,
   _t:{ getPrep, buildPrep, curves, resolveW, pvaRows, kpiCompute, wbsInfo, EXT, TL, bounds, VIEW,
-       buildMapping, buildGeometry, parseLevel, autoRole, compileRules, matchTrade, getRules, DEFAULT_RULES, frameState, elemProg, actArrays, ifcRead, ifcLink, buildIfcGeometry, BIM, builtProgAt, planProgAt, focus3D, getLayout, layoutScale, splitZones, detectLayout, dxfToPlan, pdfExtract, mergeRuns, addCombos, findScale, regionFoot, minRect, scoreLabel, idOf, nameKey, floorsFrom } };
+       buildMapping, buildGeometry, parseLevel, autoRole, compileRules, matchTrade, getRules, DEFAULT_RULES, frameState, elemProg, actArrays, ifcRead, ifcLink, buildIfcGeometry, BIM, builtProgAt, planProgAt, focus3D, getLayout, layoutScale, splitZones, detectLayout, dxfToPlan, pdfExtract, mergeRuns, addCombos, findScale, regionFoot, minRect, scoreLabel, idOf, nameKey, floorsFrom, numsOfName, numsOfLabel, segmentPlan, assignCells, packCells, numSim } };
 const HELP_EXT=`<h4>🏗 BIM (IFC)</h4><p>Load the IFC exported from Revit (File → Export → IFC). The 4D then uses the real Revit geometry, storeys and positions. Elements link to activities exactly through a parameter holding the P6 Activity ID (e.g. 4D_Activity_ID), otherwise automatically by building → storey → element class, split between activities by a Zone parameter or along the building in planned-start order. The BIM tab lists every link and every gap.</p><h4>🧊 4D Model</h4><p>Works like Synchro 4D with everything extracted from the schedule: the WBS gives the buildings / zones and floors, each activity name gives the element type, and <b>every linked activity becomes its own 3D object</b> that follows the appearance profile of its type (Install, Remove, Temporary, Maintain). The task list is linked both ways with the 3D view. Modes: As Planned, As Built / Actual, Split and Variance.</p><h4>🗺 Masterplan</h4><p>Load the site masterplan and each building / zone is positioned automatically: its label on the drawing is matched to the WBS name or code (legend tables are ignored, leader lines are followed), the outline around the label gives the exact position, size and orientation, “G+n” notes give the floor count and zone labels give the work-front direction. DXF is exact (real coordinates and units); PDF from CAD reads the scale from the title block; images use OCR and need the scale set once. Every result is rated High / Medium / Low so only doubtful ones need a look.</p>
 <h4>Mapping</h4><p>Controls how activities become 3D elements: WBS roles (building / floor / non-physical) with manual overrides, floors and footprint per building, and editable keyword rules (English &amp; Arabic). Activities that are not represented are listed with the reason. Settings are saved in this browser.</p>
 <h4>Plan vs Actual</h4><p>Planned (target dates, or Schedule A as a baseline matched by task_code) against actual / forecast, with variances and an Ahead / On track / Late flag. Click a row to focus its element in the 4D model.</p>
